@@ -1,0 +1,149 @@
+version: '3.8'
+
+services:
+  # ─── PostgreSQL Database ───────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: covid_postgres
+    environment:
+      POSTGRES_DB: covid_morocco
+      POSTGRES_USER: covid_user
+      POSTGRES_PASSWORD: covid_pass_2025
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U covid_user -d covid_morocco"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pipeline-network
+
+  # ─── PostgreSQL Admin (pgAdmin) ────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: covid_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@covid-pipeline.local
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pipeline-network
+
+  # ─── Pipeline Runner ───────────────────────────────────────
+  pipeline:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: covid_pipeline
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=covid_morocco
+      - DB_USER=covid_user
+      - DB_PASSWORD=covid_pass_2025
+      - PIPELINE_ENV=docker
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./dashboards:/app/dashboards
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pipeline-network
+
+  # ─── FastAPI REST API ──────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: covid_api
+    command: uvicorn src.api.app:app --host 0.0.0.0 --port 8000 --workers 2
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=covid_morocco
+      - DB_USER=covid_user
+      - DB_PASSWORD=covid_pass_2025
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pipeline-network
+
+  # ─── Airflow (optional) ────────────────────────────────────
+  airflow-webserver:
+    image: apache/airflow:2.8.1-python3.11
+    container_name: covid_airflow_web
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://covid_user:covid_pass_2025@postgres:5432/covid_morocco
+      - AIRFLOW__CORE__FERNET_KEY=ZmJOZl9jdmFicEtWZHB0eENfZGFnLVRlc3RLZXkxMjM=
+      - AIRFLOW__CORE__LOAD_EXAMPLES=false
+      - AIRFLOW__WEBSERVER__EXPOSE_CONFIG=true
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./src:/opt/airflow/src
+      - ./config:/opt/airflow/config
+    ports:
+      - "8080:8080"
+    command: >
+      bash -c "
+        airflow db init &&
+        airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@local.com &&
+        airflow webserver
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pipeline-network
+    profiles:
+      - airflow
+
+  airflow-scheduler:
+    image: apache/airflow:2.8.1-python3.11
+    container_name: covid_airflow_scheduler
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://covid_user:covid_pass_2025@postgres:5432/covid_morocco
+      - AIRFLOW__CORE__FERNET_KEY=ZmJOZl9jdmFicEtWZHB0eENfZGFnLVRlc3RLZXkxMjM=
+      - AIRFLOW__CORE__LOAD_EXAMPLES=false
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./src:/opt/airflow/src
+      - ./config:/opt/airflow/config
+    command: airflow scheduler
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pipeline-network
+    profiles:
+      - airflow
+
+volumes:
+  postgres_data:
+
+networks:
+  pipeline-network:
+    driver: bridge

@@ -1,0 +1,192 @@
+# =============================================================
+# COVID-19 Morocco Analytics Pipeline - Configuration
+# =============================================================
+
+pipeline:
+  name: "covid19-morocco-analytics"
+  version: "1.0.0"
+  environment: "development"  # development | staging | production
+  schedule: "0 6 * * *"       # Daily at 06:00 UTC
+  timezone: "Africa/Casablanca"
+  max_retries: 3
+  retry_delay_seconds: 60
+
+# --- API Sources ---
+api:
+  primary:
+    name: "disease.sh"
+    base_url: "https://disease.sh/v3/covid-19"
+    country: "morocco"
+    endpoints:
+      historical: "/historical/morocco?lastdays=all"
+      current: "/countries/morocco"
+      timeline: "/historical/morocco?lastdays=30"
+    timeout: 30
+    retries: 3
+    backoff_factor: 2
+    rate_limit_per_minute: 60
+  
+  fallback:
+    name: "owid"
+    base_url: "https://raw.githubusercontent.com/owid/covid-19-data/master"
+    endpoints:
+      full_data: "/public/data/owid-covid-data.csv"
+    timeout: 60
+
+# --- Spark Configuration ---
+spark:
+  app_name: "COVID19-Morocco-Pipeline"
+  master: "local[*]"
+  driver_memory: "4g"
+  executor_memory: "2g"
+  shuffle_partitions: 4
+  delta_lake:
+    enabled: true
+    path: "data/delta"
+    checkpoint_path: "data/delta/_checkpoints"
+  log_level: "WARN"
+
+# --- Database ---
+database:
+  host: "${DB_HOST:-localhost}"
+  port: "${DB_PORT:-5432}"
+  name: "${DB_NAME:-covid_morocco}"
+  user: "${DB_USER:-covid_user}"
+  password: "${DB_PASSWORD:-covid_pass}"
+  schema: "public"
+  pool_size: 5
+  max_overflow: 10
+  connection_timeout: 30
+  
+  # Fallback to SQLite for demo mode
+  sqlite_fallback:
+    enabled: true
+    path: "data/covid_morocco.db"
+
+# --- Data Layers ---
+data_layers:
+  bronze:
+    path: "data/raw"
+    format: "json"
+    retention_days: 90
+  
+  silver:
+    path: "data/processed"
+    format: "parquet"
+    retention_days: 365
+  
+  gold:
+    path: "data/delta"
+    format: "delta"
+    retention_days: -1  # Keep forever
+
+# --- Data Quality ---
+quality:
+  enabled: true
+  fail_on_critical: true
+  checks:
+    schema_validation:
+      enabled: true
+      severity: "critical"
+    
+    null_checks:
+      enabled: true
+      severity: "warning"
+      critical_columns:
+        - "date"
+        - "confirmed"
+        - "deaths"
+      max_null_percentage: 5.0
+    
+    anomaly_detection:
+      enabled: true
+      severity: "warning"
+      z_score_threshold: 3.0
+      min_data_points: 7
+    
+    freshness:
+      enabled: true
+      severity: "critical"
+      max_stale_hours: 48
+    
+    completeness:
+      enabled: true
+      severity: "warning"
+      min_expected_records: 100
+
+# --- Alerting ---
+alerting:
+  enabled: true
+  channels:
+    console:
+      enabled: true
+    file:
+      enabled: true
+      path: "logs/alerts.log"
+    # email:
+    #   enabled: false
+    #   smtp_host: "smtp.gmail.com"
+    #   smtp_port: 587
+    #   sender: "alerts@example.com"
+    #   recipients:
+    #     - "team@example.com"
+
+# --- Visualization ---
+visualization:
+  output_dir: "dashboards/generated"
+  format: "html"  # html | png | pdf
+  theme: "plotly_white"
+  auto_open: false
+  kpis:
+    - total_confirmed
+    - daily_new_cases
+    - seven_day_average
+    - total_deaths
+    - mortality_rate
+    - recovery_rate
+    - active_cases
+    - daily_growth_rate
+    - doubling_time
+    - cases_per_100k
+    - deaths_per_100k
+    - regional_hotspot_index
+    - testing_positivity_rate
+    - weekly_trend_direction
+    - peak_detection
+
+# --- Morocco Specific ---
+morocco:
+  population: 37076584  # 2024 estimate
+  regions:
+    - name: "Casablanca-Settat"
+      population: 7210000
+    - name: "Rabat-Salé-Kénitra"
+      population: 4772000
+    - name: "Tanger-Tétouan-Al Hoceïma"
+      population: 3828000
+    - name: "Fès-Meknès"
+      population: 4437000
+    - name: "Marrakech-Safi"
+      population: 4745000
+    - name: "Souss-Massa"
+      population: 2894000
+    - name: "Oriental"
+      population: 2434000
+    - name: "Béni Mellal-Khénifra"
+      population: 2553000
+    - name: "Drâa-Tafilalet"
+      population: 1693000
+    - name: "Laâyoune-Sakia El Hamra"
+      population: 398000
+    - name: "Guelmim-Oued Noun"
+      population: 498000
+    - name: "Dakhla-Oued Ed-Dahab"
+      population: 195000
+
+# --- Logging ---
+logging:
+  level: "INFO"
+  format: "%(asctime)s | %(name)s | %(levelname)s | %(message)s"
+  file: "logs/pipeline.log"
+  max_file_size_mb: 50
+  backup_count: 5

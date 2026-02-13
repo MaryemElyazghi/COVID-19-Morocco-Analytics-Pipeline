@@ -1,0 +1,41 @@
+# ─── Core ─────────────────────────────────────────────────
+pandas>=2.1.0
+numpy>=1.24.0
+pyyaml>=6.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+
+# ─── API (FastAPI) ────────────────────────────────────────
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.5.0
+
+# ─── PySpark / Databricks (optional — pipeline falls back to Pandas)
+# Uncomment if running with Spark:
+# pyspark>=3.5.0
+# delta-spark>=3.1.0
+
+# ─── Database ─────────────────────────────────────────────
+sqlalchemy>=2.0.25
+psycopg2-binary>=2.9.9   # optional if using SQLite only
+
+# ─── Data Quality ────────────────────────────────────────
+jsonschema>=4.21.0
+
+# ─── Visualization ───────────────────────────────────────
+plotly>=5.18.0
+
+# ─── Orchestration (optional) ────────────────────────────
+# apache-airflow>=2.8.0
+
+# ─── Testing ─────────────────────────────────────────────
+pytest>=8.0.0
+pytest-cov>=4.1.0
+httpx>=0.26.0             # FastAPI TestClient
+
+# ─── Code Quality ────────────────────────────────────────
+black>=24.0.0
+flake8>=7.0.0
+isort>=5.13.0
+mypy>=1.8.0
+pre-commit>=3.6.0

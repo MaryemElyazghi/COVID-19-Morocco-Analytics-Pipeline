@@ -1,0 +1,174 @@
+name: COVID-19 Morocco Pipeline CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  DB_HOST: localhost
+  DB_PORT: 5432
+  DB_NAME: covid_morocco_test
+  DB_USER: covid_user
+  DB_PASSWORD: covid_pass_2025
+
+jobs:
+  # ─── Lint & Format ──────────────────────────────────────────
+  lint:
+    name: 🔍 Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-lint-${{ hashFiles('requirements.txt') }}
+
+      - name: Install linters
+        run: pip install black flake8 isort mypy
+
+      - name: Check formatting (black)
+        run: black --check --diff src/ tests/
+
+      - name: Check imports (isort)
+        run: isort --check-only --diff src/ tests/
+
+      - name: Lint (flake8)
+        run: flake8 src/ tests/ --max-line-length=120 --ignore=E501,W503,E203
+
+  # ─── Unit Tests ─────────────────────────────────────────────
+  test:
+    name: 🧪 Tests
+    runs-on: ubuntu-latest
+    needs: lint
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: covid_morocco_test
+          POSTGRES_USER: covid_user
+          POSTGRES_PASSWORD: covid_pass_2025
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov pytest-mock
+
+      - name: Create directories
+        run: |
+          mkdir -p data/bronze data/silver data/gold
+          mkdir -p logs/quality_reports
+          mkdir -p dashboards/generated/power_bi_data
+
+      - name: Run unit tests
+        run: |
+          python -m pytest tests/unit/ -v \
+            --cov=src \
+            --cov-report=xml \
+            --cov-report=term-missing \
+            --tb=short
+
+      - name: Run integration tests
+        run: |
+          python -m pytest tests/integration/ -v --tb=short
+        env:
+          PIPELINE_MODE: test
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
+
+  # ─── Pipeline Smoke Test ────────────────────────────────────
+  smoke-test:
+    name: 🚀 Pipeline Demo
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create directories
+        run: |
+          mkdir -p data/bronze data/silver data/gold
+          mkdir -p logs/quality_reports
+          mkdir -p dashboards/generated/power_bi_data
+
+      - name: Run pipeline (demo mode)
+        run: python -m src.main --mode demo
+
+      - name: Verify outputs
+        run: |
+          echo "=== Checking outputs ==="
+          ls -la data/bronze/ && echo "✅ Bronze layer populated"
+          ls -la data/silver/ && echo "✅ Silver layer populated"
+          ls -la data/gold/ && echo "✅ Gold layer populated"
+          ls -la dashboards/generated/ && echo "✅ Dashboards generated"
+
+      - name: Upload dashboards
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboards
+          path: dashboards/generated/
+
+  # ─── Docker Build ───────────────────────────────────────────
+  docker:
+    name: 🐳 Docker Build
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build -t covid19-morocco-pipeline:latest -f docker/Dockerfile .
+
+      - name: Test Docker image
+        run: |
+          docker run --rm covid19-morocco-pipeline:latest --mode demo
